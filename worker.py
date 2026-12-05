@@ -13,6 +13,7 @@ import html
 import os
 import re
 import sys
+import unicodedata
 
 import requests
 
@@ -130,10 +131,30 @@ def safe_file_name(job):
     return name
 
 
+def name_tokens(name):
+    """Ime bez dijakritike, interpunkcije i redosleda, radi poredjenja ('Corlomanovic, Milos' = 'Milos Corlomanovic')."""
+    plain = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch))
+    return set(re.sub(r"[^a-z0-9]+", " ", plain.lower()).split())
+
+
+def same_person(a, b):
+    ta, tb = name_tokens(a), name_tokens(b)
+    return len(ta) >= 2 and len(tb) >= 2 and (ta <= tb or tb <= ta)
+
+
 def build_metadata(job):
     creators = [{"name": name.strip()} for name in job["authors"].split(";") if name.strip()]
     if not creators:
         creators = [{"name": job["author_name"]}]
+
+    # ORCID iD i institucija podnosioca idu samo uz autora cije se ime poklapa; za ostale ne pogadjamo.
+    for creator in creators:
+        if job.get("author_orcid") and same_person(creator["name"], job["author_name"]):
+            creator["orcid"] = job["author_orcid"]
+            if job.get("author_affiliation"):
+                creator["affiliation"] = job["author_affiliation"]
+            break
+
     keywords = [word.strip() for word in job.get("keywords", "").split(",") if word.strip()]
 
     metadata = {
@@ -217,6 +238,43 @@ def process_publications(publications):
     return done, failed
 
 
+# ---------------------------------------------------------------- ORCID (javni zapis)
+
+def orcid_affiliation(orcid):
+    """Naziv trenutne (ili prve) institucije iz javnog ORCID zapisa; prazno ako je nema."""
+    response = requests.get(
+        f"https://pub.orcid.org/v3.0/{orcid}/employments",
+        headers={"Accept": "application/json"},
+        timeout=30,
+    )
+    if response.status_code == 404:
+        return ""
+    response.raise_for_status()
+
+    best = None  # (trenutna, naziv)
+    for group in response.json().get("affiliation-group", []):
+        for summary in group.get("summaries", []):
+            item = summary.get("employment-summary", {})
+            name = ((item.get("organization") or {}).get("name") or "").strip()
+            if not name:
+                continue
+            current = not item.get("end-date")
+            if best is None or (current and not best[0]):
+                best = (current, name)
+    return best[1] if best else ""
+
+
+def process_orcid_profiles(profiles):
+    synced = 0
+    for profile in profiles:
+        try:
+            report({"type": "orcid_profile", "user_id": profile["id"], "affiliation": orcid_affiliation(profile["orcid"])})
+            synced += 1
+        except Exception as exc:  # noqa: BLE001 - neuspeh se ponavlja pri sledecem pokretanju
+            print(f"ORCID profil #{profile['id']}: preskoceno ({type(exc).__name__})")
+    return synced
+
+
 # ---------------------------------------------------------------- glavni tok
 
 def refresh_orcid_keys():
@@ -238,6 +296,7 @@ def main():
     refresh_orcid_keys()
 
     mail_sent, mail_failed = process_emails(jobs["emails"])
+    profiles_synced = process_orcid_profiles(jobs.get("orcid_profiles", []))
     pub_done, pub_failed = process_publications(jobs["publications"])
 
     # Mejlovi nastali tokom objave (obavestenja autorima) salju se odmah, bez cekanja sledeceg pokretanja.
@@ -246,7 +305,7 @@ def main():
         mail_sent += extra_sent
         mail_failed += extra_failed
 
-    print(f"mejlovi: poslato {mail_sent}, neuspelo {mail_failed} | radovi: objavljeno {pub_done}, neuspelo {pub_failed}")
+    print(f"mejlovi: poslato {mail_sent}, neuspelo {mail_failed} | radovi: objavljeno {pub_done}, neuspelo {pub_failed} | ORCID profili: {profiles_synced}")
 
 
 if __name__ == "__main__":
