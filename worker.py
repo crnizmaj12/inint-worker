@@ -103,7 +103,7 @@ def process_emails(emails):
         except Exception as exc:  # noqa: BLE001 - jedan neuspeh ne sme da zaustavi ostale
             report({"type": "email", "id": job["id"], "ok": False, "error": str(exc)[:480]})
             failed += 1
-            print(f"mejl #{job['id']}: neuspeh ({type(exc).__name__})")
+            print(f"mejl #{job['id']}: neuspeh ({type(exc).__name__}): {str(exc)[:300]}")
     return sent, failed
 
 
@@ -206,7 +206,7 @@ def process_publications(publications):
         except Exception as exc:  # noqa: BLE001
             report({"type": "publication", "id": job["id"], "ok": False, "error": str(exc)[:480]})
             failed += 1
-            print(f"rad #{job['id']}: neuspeh ({type(exc).__name__})")
+            print(f"rad #{job['id']}: neuspeh ({type(exc).__name__}): {str(exc)[:300]}")
     return done, failed
 
 
