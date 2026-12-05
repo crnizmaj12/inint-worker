@@ -34,6 +34,7 @@ BREVO_API_KEY = env("BREVO_API_KEY")
 SENDER_EMAIL = env("BREVO_SENDER_EMAIL", "no-reply@inint.rs")
 SENDER_NAME = env("BREVO_SENDER_NAME", "ININT Publikacije")
 ZENODO_API = env("ZENODO_API", "https://zenodo.org/api")
+JOURNAL_TITLE = env("JOURNAL_TITLE", "ININT")
 
 
 class ApiError(RuntimeError):
@@ -135,19 +136,25 @@ def build_metadata(job):
         creators = [{"name": job["author_name"]}]
     keywords = [word.strip() for word in job.get("keywords", "").split(",") if word.strip()]
 
-    return {
-        "metadata": {
-            "title": job["title"],
-            "upload_type": "publication",
-            "publication_type": "preprint",
-            "description": html.escape(job["abstract"]).replace("\n", "<br>"),
-            "creators": creators,
-            "keywords": keywords,
-            "access_right": "open",
-            "license": job["license"] or "cc-by-4.0",
-            "language": job["language"] or "eng",
-        }
+    metadata = {
+        "title": job["title"],
+        "upload_type": "publication",
+        "publication_type": "preprint",
+        "description": html.escape(job["abstract"]).replace("\n", "<br>"),
+        "creators": creators,
+        "keywords": keywords,
+        "access_right": "open",
+        "license": job["license"] or "cc-by-4.0",
+        "language": job["language"] or "eng",
+        # Na Zenodo-u se prikazuje kao "Published in ININT, <volumen>, <godina>".
+        "journal_title": JOURNAL_TITLE,
     }
+    if job.get("volume"):
+        metadata["journal_volume"] = job["volume"]
+    if job.get("pages"):
+        metadata["journal_pages"] = job["pages"]
+
+    return {"metadata": metadata}
 
 
 def published_result(deposition):
