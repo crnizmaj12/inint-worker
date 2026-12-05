@@ -219,11 +219,23 @@ def process_publications(publications):
 
 # ---------------------------------------------------------------- glavni tok
 
+def refresh_orcid_keys():
+    """Prosledi sajtu aktuelne javne ORCID kljuceve, da ORCID prijava ne prestane ako ORCID promeni kljuc."""
+    try:
+        keys = requests.get("https://orcid.org/oauth/jwks", timeout=30).json().get("keys", [])
+        if keys:
+            report({"type": "jwks", "keys": keys})
+    except Exception as exc:  # noqa: BLE001 - nije kriticno za ostale poslove
+        print(f"ORCID kljucevi: preskoceno ({type(exc).__name__})")
+
+
 def main():
     try:
         jobs = fetch_jobs()
     except (requests.RequestException, ApiError) as exc:
         sys.exit(f"Sajt nije dostupan ili je odbio token: {exc}")
+
+    refresh_orcid_keys()
 
     mail_sent, mail_failed = process_emails(jobs["emails"])
     pub_done, pub_failed = process_publications(jobs["publications"])
