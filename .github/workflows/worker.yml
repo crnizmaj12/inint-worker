@@ -1,0 +1,32 @@
+name: ININT radnik
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+# Jedno pokretanje u isto vreme, da se isti rad nikad ne objavi dvaput.
+concurrency:
+  group: inint-worker
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - run: python worker.py
+        env:
+          ININT_WORKER_URL: ${{ secrets.ININT_WORKER_URL }}
+          ININT_WORKER_TOKEN: ${{ secrets.ININT_WORKER_TOKEN }}
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
