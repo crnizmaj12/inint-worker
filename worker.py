@@ -131,10 +131,19 @@ def safe_file_name(job):
     return name
 
 
+CYRILLIC = str.maketrans({
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "ђ": "dj", "е": "e", "ж": "z", "з": "z",
+    "и": "i", "ј": "j", "к": "k", "л": "l", "љ": "lj", "м": "m", "н": "n", "њ": "nj", "о": "o",
+    "п": "p", "р": "r", "с": "s", "т": "t", "ћ": "c", "у": "u", "ф": "f", "х": "h", "ц": "c",
+    "ч": "c", "џ": "dz", "ш": "s", "đ": "dj",
+})
+
+
 def name_tokens(name):
-    """Ime bez dijakritike, interpunkcije i redosleda, radi poredjenja ('Corlomanovic, Milos' = 'Milos Corlomanovic')."""
-    plain = "".join(ch for ch in unicodedata.normalize("NFKD", name) if not unicodedata.combining(ch))
-    return set(re.sub(r"[^a-z0-9]+", " ", plain.lower()).split())
+    """Ime bez dijakritike, cirilice, interpunkcije i redosleda ('Ćorlomanović, Miloš' = 'Милош Ћорломановић'); isto kao u layout.php."""
+    plain = unicodedata.normalize("NFKD", name.lower().translate(CYRILLIC))
+    plain = "".join(ch for ch in plain if not unicodedata.combining(ch))
+    return set(re.sub(r"[^a-z0-9]+", " ", plain).split())
 
 
 def same_person(a, b):
