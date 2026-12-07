@@ -4,18 +4,22 @@ ININT radnik: preuzima poslove sa sajta (api/worker.php), jer hosting ne sme da 
 
 Tok jednog pokretanja:
   1. posalje mejlove iz reda (Brevo API),
-  2. objavi odobrene radove na Zenodo-u (PDF se preuzima sa sajta samo za odobren rad),
+  2. objavi odobrene radove na Zenodo-u: rezervise DOI, utisne ga na 2. stranu PDF-a, objavi taj PDF
+     i posalje njegovu kopiju sajtu (Google Scholar trazi PDF na istom sajtu kao i stranicu rada),
   3. posalje mejlove koji su nastali u koraku 2 (npr. obavestenje autoru sa DOI-jem).
 Svaki ishod se javlja sajtu; sajt vodi broj pokusaja i obavestava admina o trajnim neuspesima.
 """
 
 import html
+import io
 import os
 import re
 import sys
 import unicodedata
 
 import requests
+from pypdf import PdfReader, PdfWriter, Transformation
+from reportlab.pdfgen import canvas
 
 TIMEOUT = 60
 HOST_TIMEOUT = 40
@@ -71,6 +75,40 @@ def report(payload):
 
 def download_pdf(publication_id):
     return host_request("GET", {"action": "file", "id": publication_id}).content
+
+
+def store_pdf(publication_id, pdf):
+    host_request("POST", {"action": "store_pdf", "id": publication_id}, data=pdf)
+
+
+# ---------------------------------------------------------------- PDF
+
+def stamp_pdf(pdf, doi):
+    """Utisne DOI u donju marginu 2. strane (ili jedine strane, ako PDF ima samo jednu)."""
+    reader = PdfReader(io.BytesIO(pdf))
+    if reader.is_encrypted and not reader.decrypt(""):
+        raise ApiError("PDF je zasticen lozinkom, DOI se ne moze utisnuti.")
+    writer = PdfWriter(clone_from=reader)
+
+    page = writer.pages[1 if len(writer.pages) > 1 else 0]
+    box = page.cropbox
+    width, height = float(box.width), float(box.height)
+
+    overlay = io.BytesIO()
+    pen = canvas.Canvas(overlay, pagesize=(width, height))
+    pen.setFont("Helvetica", 9)
+    pen.setFillGray(0.2)
+    pen.drawCentredString(width / 2, 16, f"DOI: https://doi.org/{doi}")
+    pen.save()
+    overlay.seek(0)
+
+    page.merge_transformed_page(
+        PdfReader(overlay).pages[0],
+        Transformation().translate(float(box.left), float(box.bottom)),
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 # ---------------------------------------------------------------- Brevo (mejlovi)
@@ -178,6 +216,8 @@ def build_metadata(job):
         "language": job["language"] or "eng",
         # Na Zenodo-u se prikazuje kao "Published in ININT, <volumen>, <godina>".
         "journal_title": JOURNAL_TITLE,
+        # DOI se rezervise unapred da bi mogao da se utisne u PDF pre objave.
+        "prereserve_doi": True,
     }
     if job.get("volume"):
         metadata["journal_volume"] = job["volume"]
@@ -196,7 +236,13 @@ def published_result(deposition):
     }
 
 
+def reserved_doi(deposition):
+    reserved = (deposition.get("metadata") or {}).get("prereserve_doi")
+    return (reserved.get("doi") or "") if isinstance(reserved, dict) else ""
+
+
 def publish(job):
+    """Vraca (rezultat, PDF sa utisnutim DOI-jem ili None ako ga nije moguce napraviti)."""
     deposition = None
 
     # Nastavak posle prekida: ako je deposit vec kreiran (ili cak objavljen), ne pravi se novi.
@@ -207,7 +253,9 @@ def publish(job):
             if exc.status != 404:
                 raise
         if deposition and deposition.get("submitted"):
-            return published_result(deposition)
+            result = published_result(deposition)
+            pdf = stamp_pdf(download_pdf(job["id"]), result["doi"]) if job["has_file"] and result["doi"] else None
+            return result, pdf
 
     if deposition is None:
         deposition = zenodo("POST", "/deposit/depositions", json={})
@@ -216,8 +264,12 @@ def publish(job):
     if not job["has_file"]:
         raise ApiError("PDF ne postoji na sajtu.")
 
+    doi = reserved_doi(zenodo("PUT", f"/deposit/depositions/{deposition['id']}", json=build_metadata(job)))
+    if not doi:
+        raise ApiError("Zenodo nije vratio rezervisan DOI.")
+
     bucket = deposition["links"]["bucket"]
-    pdf = download_pdf(job["id"])
+    pdf = stamp_pdf(download_pdf(job["id"]), doi)
     upload = requests.put(
         f"{bucket}/{safe_file_name(job)}",
         data=pdf,
@@ -227,16 +279,36 @@ def publish(job):
     if upload.status_code >= 400:
         raise ApiError(f"Zenodo upload -> HTTP {upload.status_code}: {upload.text[:300]}", upload.status_code)
 
-    zenodo("PUT", f"/deposit/depositions/{deposition['id']}", json=build_metadata(job))
     published = zenodo("POST", f"/deposit/depositions/{deposition['id']}/actions/publish")
-    return published_result(published)
+    result = published_result(published)
+    if result["doi"] != doi:
+        print(f"rad #{job['id']}: UPOZORENJE, utisnut DOI {doi} razlikuje se od objavljenog {result['doi']}")
+    return result, pdf
+
+
+def zenodo_check():
+    """Proba rezervacije DOI-ja na privremenom nacrtu, koji se odmah brise (nista se ne objavljuje)."""
+    deposition = zenodo("POST", "/deposit/depositions", json={})
+    try:
+        job = {"title": "Test", "authors": "Test Autor", "author_name": "Test Autor", "abstract": "test",
+               "keywords": "", "license": "cc-by-4.0", "language": "eng"}
+        doi = reserved_doi(zenodo("PUT", f"/deposit/depositions/{deposition['id']}", json=build_metadata(job)))
+        print(f"nacrt #{deposition['id']}: rezervisan DOI = {doi or 'NIJE VRACEN'}")
+    finally:
+        zenodo("DELETE", f"/deposit/depositions/{deposition['id']}")
+        print("probni nacrt obrisan")
 
 
 def process_publications(publications):
     done = failed = 0
     for job in publications:
         try:
-            result = publish(job)
+            result, pdf = publish(job)
+            if pdf:
+                try:
+                    store_pdf(job["id"], pdf)
+                except Exception as exc:  # noqa: BLE001 - rad je vec objavljen na Zenodo-u, kopija na sajtu nije kriticna
+                    print(f"rad #{job['id']}: PDF nije sacuvan na sajtu ({type(exc).__name__}): {str(exc)[:200]}")
             report({"type": "publication", "id": job["id"], "ok": True, **result})
             done += 1
             print(f"rad #{job['id']}: objavljen")
@@ -297,6 +369,10 @@ def refresh_orcid_keys():
 
 
 def main():
+    if "--zenodo-check" in sys.argv:
+        zenodo_check()
+        return
+
     try:
         jobs = fetch_jobs()
     except (requests.RequestException, ApiError) as exc:

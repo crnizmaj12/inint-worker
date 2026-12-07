@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      zenodo_check:
+        description: "Samo proveri rezervaciju DOI-ja na Zenodo-u (privremeni nacrt se brise)"
+        type: boolean
+        default: false
 
 # Jedno pokretanje u isto vreme, da se isti rad nikad ne objavi dvaput.
 concurrency:
@@ -24,7 +29,7 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - run: python worker.py
+      - run: python worker.py ${{ inputs.zenodo_check && '--zenodo-check' || '' }}
         env:
           ININT_WORKER_URL: ${{ secrets.ININT_WORKER_URL }}
           ININT_WORKER_TOKEN: ${{ secrets.ININT_WORKER_TOKEN }}
