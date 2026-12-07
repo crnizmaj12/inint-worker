@@ -78,7 +78,11 @@ def download_pdf(publication_id):
 
 
 def store_pdf(publication_id, pdf):
-    host_request("POST", {"action": "store_pdf", "id": publication_id}, data=pdf)
+    host_request(
+        "POST",
+        {"action": "store_pdf", "id": publication_id},
+        files={"pdf": (f"{publication_id}.pdf", pdf, "application/pdf")},
+    )
 
 
 # ---------------------------------------------------------------- PDF
