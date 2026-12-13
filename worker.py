@@ -232,10 +232,7 @@ def build_metadata(job):
         metadata["journal_volume"] = job["volume"]
     if job.get("pages"):
         metadata["journal_pages"] = job["pages"]
-    # Zenodo REST API nema polje "copyright", pa slobodan unos (nosilac i godina nastanka) ide u napomenu.
     notes = []
-    if job.get("copyright"):
-        notes.append(f"Copyright: {html.escape(job['copyright'])}")
     if reviewed:
         link = f'<a href="{html.escape(job["reviews_url"], quote=True)}">{html.escape(job["title"])} | ININT Publikacije</a>'
         notes.append(f"Peer-reviewed (single-blind, {job['reviews_count']} reviewer reports). Open reviews: {link}")
@@ -285,6 +282,8 @@ def publish(job):
     doi = reserved_doi(zenodo("PUT", f"/deposit/depositions/{deposition['id']}", json=build_metadata(job)))
     if not doi:
         raise ApiError("Zenodo nije vratio rezervisan DOI.")
+    if job.get("copyright"):
+        set_copyright(deposition["id"], job["copyright"])
 
     bucket = deposition["links"]["bucket"]
     pdf = stamp_pdf(download_pdf(job["id"]), doi)
