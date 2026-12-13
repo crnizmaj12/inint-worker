@@ -230,10 +230,8 @@ def build_metadata(job):
     if job.get("pages"):
         metadata["journal_pages"] = job["pages"]
     if reviewed:
-        metadata["notes"] = (
-            f"Peer-reviewed (single-blind, {job['reviews_count']} reviewer reports). "
-            f"Open reviews: {job['reviews_url']}"
-        )
+        link = f'<a href="{html.escape(job["reviews_url"], quote=True)}">{html.escape(job["title"])} | ININT Publikacije</a>'
+        metadata["notes"] = f"Peer-reviewed (single-blind, {job['reviews_count']} reviewer reports). Open reviews: {link}"
 
     return {"metadata": metadata}
 
@@ -309,7 +307,8 @@ def zenodo_check():
                              json=build_metadata({**job, "reviews_count": reviews_count}))
             meta = updated.get("metadata", {})
             print(f"nacrt #{deposition['id']}: recenzija={reviews_count} -> publication_type={meta.get('publication_type')}, "
-                  f"notes={'da' if meta.get('notes') else 'ne'}, rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
+                  f"notes={'da' if meta.get('notes') else 'ne'}, link_u_notes={'<a href=' in (meta.get('notes') or '')}, "
+                  f"rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
     finally:
         zenodo("DELETE", f"/deposit/depositions/{deposition['id']}")
         print("probni nacrt obrisan")
