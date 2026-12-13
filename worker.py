@@ -40,6 +40,8 @@ SENDER_EMAIL = env("BREVO_SENDER_EMAIL", "no-reply@inint.rs")
 SENDER_NAME = env("BREVO_SENDER_NAME", "ININT Publikacije")
 ZENODO_API = env("ZENODO_API", "https://zenodo.org/api")
 JOURNAL_TITLE = env("JOURNAL_TITLE", "ININT")
+# Zenodo zajednica ININT (slug 1409982): svaki rad se objavljuje direktno u njoj.
+ZENODO_COMMUNITY = env("ZENODO_COMMUNITY", "1409982")
 
 
 class ApiError(RuntimeError):
@@ -224,7 +226,11 @@ def build_metadata(job):
         "journal_title": JOURNAL_TITLE,
         # DOI se rezervise unapred da bi mogao da se utisne u PDF pre objave.
         "prereserve_doi": True,
+        "communities": [{"identifier": ZENODO_COMMUNITY}],
     }
+    # Copyright je slobodan unos (nosilac i godina nastanka, cesto mnogo ranija od objave).
+    if job.get("copyright"):
+        metadata["copyright"] = job["copyright"]
     if job.get("volume"):
         metadata["journal_volume"] = job["volume"]
     if job.get("pages"):
@@ -301,13 +307,14 @@ def zenodo_check():
     try:
         job = {"title": "Test", "authors": "Test Autor", "author_name": "Test Autor", "abstract": "test",
                "keywords": "", "license": "cc-by-4.0", "language": "eng",
-               "reviews_url": "https://inint.rs/publications/papers/0.html"}
+               "reviews_url": "https://inint.rs/publications/papers/0.html", "copyright": "© 1998 Test Autor"}
         for reviews_count in (0, 3):
             updated = zenodo("PUT", f"/deposit/depositions/{deposition['id']}",
                              json=build_metadata({**job, "reviews_count": reviews_count}))
             meta = updated.get("metadata", {})
             print(f"nacrt #{deposition['id']}: recenzija={reviews_count} -> publication_type={meta.get('publication_type')}, "
                   f"notes={'da' if meta.get('notes') else 'ne'}, link_u_notes={'<a href=' in (meta.get('notes') or '')}, "
+                  f"zajednice={meta.get('communities')}, copyright={meta.get('copyright')!r}, "
                   f"rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
     finally:
         zenodo("DELETE", f"/deposit/depositions/{deposition['id']}")
