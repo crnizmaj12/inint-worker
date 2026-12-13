@@ -207,11 +207,13 @@ def build_metadata(job):
             break
 
     keywords = [word.strip() for word in job.get("keywords", "").split(",") if word.strip()]
+    reviewed = job.get("reviews_count", 0) > 0
 
     metadata = {
         "title": job["title"],
         "upload_type": "publication",
-        "publication_type": "preprint",
+        # Recenziran rad je clanak u casopisu; direktno odobren rad ostaje preprint.
+        "publication_type": "article" if reviewed else "preprint",
         "description": html.escape(job["abstract"]).replace("\n", "<br>"),
         "creators": creators,
         "keywords": keywords,
@@ -227,6 +229,11 @@ def build_metadata(job):
         metadata["journal_volume"] = job["volume"]
     if job.get("pages"):
         metadata["journal_pages"] = job["pages"]
+    if reviewed:
+        metadata["notes"] = (
+            f"Peer-reviewed (single-blind, {job['reviews_count']} reviewer reports). "
+            f"Open reviews: {job['reviews_url']}"
+        )
 
     return {"metadata": metadata}
 
@@ -295,9 +302,14 @@ def zenodo_check():
     deposition = zenodo("POST", "/deposit/depositions", json={})
     try:
         job = {"title": "Test", "authors": "Test Autor", "author_name": "Test Autor", "abstract": "test",
-               "keywords": "", "license": "cc-by-4.0", "language": "eng"}
-        doi = reserved_doi(zenodo("PUT", f"/deposit/depositions/{deposition['id']}", json=build_metadata(job)))
-        print(f"nacrt #{deposition['id']}: rezervisan DOI = {doi or 'NIJE VRACEN'}")
+               "keywords": "", "license": "cc-by-4.0", "language": "eng",
+               "reviews_url": "https://inint.rs/publications/papers/0.html"}
+        for reviews_count in (0, 3):
+            updated = zenodo("PUT", f"/deposit/depositions/{deposition['id']}",
+                             json=build_metadata({**job, "reviews_count": reviews_count}))
+            meta = updated.get("metadata", {})
+            print(f"nacrt #{deposition['id']}: recenzija={reviews_count} -> publication_type={meta.get('publication_type')}, "
+                  f"notes={'da' if meta.get('notes') else 'ne'}, rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
     finally:
         zenodo("DELETE", f"/deposit/depositions/{deposition['id']}")
         print("probni nacrt obrisan")
