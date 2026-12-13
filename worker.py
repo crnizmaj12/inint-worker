@@ -228,16 +228,19 @@ def build_metadata(job):
         "prereserve_doi": True,
         "communities": [{"identifier": ZENODO_COMMUNITY}],
     }
-    # Copyright je slobodan unos (nosilac i godina nastanka, cesto mnogo ranija od objave).
-    if job.get("copyright"):
-        metadata["copyright"] = job["copyright"]
     if job.get("volume"):
         metadata["journal_volume"] = job["volume"]
     if job.get("pages"):
         metadata["journal_pages"] = job["pages"]
+    # Zenodo REST API nema polje "copyright", pa slobodan unos (nosilac i godina nastanka) ide u napomenu.
+    notes = []
+    if job.get("copyright"):
+        notes.append(f"Copyright: {html.escape(job['copyright'])}")
     if reviewed:
         link = f'<a href="{html.escape(job["reviews_url"], quote=True)}">{html.escape(job["title"])} | ININT Publikacije</a>'
-        metadata["notes"] = f"Peer-reviewed (single-blind, {job['reviews_count']} reviewer reports). Open reviews: {link}"
+        notes.append(f"Peer-reviewed (single-blind, {job['reviews_count']} reviewer reports). Open reviews: {link}")
+    if notes:
+        metadata["notes"] = "<br>".join(notes)
 
     return {"metadata": metadata}
 
@@ -314,22 +317,9 @@ def zenodo_check():
             meta = updated.get("metadata", {})
             print(f"nacrt #{deposition['id']}: recenzija={reviews_count} -> publication_type={meta.get('publication_type')}, "
                   f"notes={'da' if meta.get('notes') else 'ne'}, link_u_notes={'<a href=' in (meta.get('notes') or '')}, "
-                  f"zajednice={meta.get('communities')}, copyright={meta.get('copyright')!r}, "
+                  f"zajednice={meta.get('communities')}, notes={meta.get('notes')!r}, "
                   f"rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
     finally:
-        try:
-            headers = {"Authorization": f"Bearer {ZENODO_TOKEN}"}
-            draft = requests.get(f"{ZENODO_API}/records/{deposition['id']}/draft", headers=headers, timeout=TIMEOUT)
-            print(f"RDM nacrt GET -> HTTP {draft.status_code}", flush=True)
-            if draft.ok:
-                body = draft.json()
-                print("RDM metadata kljucevi:", sorted(body.get("metadata", {}).keys()), flush=True)
-                body["metadata"]["copyright"] = "© 1998 Test Autor"
-                put = requests.put(f"{ZENODO_API}/records/{deposition['id']}/draft", json=body, headers=headers, timeout=TIMEOUT)
-                print(f"RDM nacrt PUT -> HTTP {put.status_code}, copyright={put.json().get('metadata', {}).get('copyright')!r}"
-                      if put.headers.get("content-type", "").startswith("application/json") else f"RDM PUT -> HTTP {put.status_code}", flush=True)
-        except Exception as exc:  # noqa: BLE001 - samo dijagnostika
-            print(f"RDM proba: {type(exc).__name__}: {str(exc)[:200]}", flush=True)
         zenodo("DELETE", f"/deposit/depositions/{deposition['id']}")
         print("probni nacrt obrisan")
 
