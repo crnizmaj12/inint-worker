@@ -317,6 +317,19 @@ def zenodo_check():
                   f"zajednice={meta.get('communities')}, copyright={meta.get('copyright')!r}, "
                   f"rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
     finally:
+        try:
+            headers = {"Authorization": f"Bearer {ZENODO_TOKEN}"}
+            draft = requests.get(f"{ZENODO_API}/records/{deposition['id']}/draft", headers=headers, timeout=TIMEOUT)
+            print(f"RDM nacrt GET -> HTTP {draft.status_code}", flush=True)
+            if draft.ok:
+                body = draft.json()
+                print("RDM metadata kljucevi:", sorted(body.get("metadata", {}).keys()), flush=True)
+                body["metadata"]["copyright"] = "© 1998 Test Autor"
+                put = requests.put(f"{ZENODO_API}/records/{deposition['id']}/draft", json=body, headers=headers, timeout=TIMEOUT)
+                print(f"RDM nacrt PUT -> HTTP {put.status_code}, copyright={put.json().get('metadata', {}).get('copyright')!r}"
+                      if put.headers.get("content-type", "").startswith("application/json") else f"RDM PUT -> HTTP {put.status_code}", flush=True)
+        except Exception as exc:  # noqa: BLE001 - samo dijagnostika
+            print(f"RDM proba: {type(exc).__name__}: {str(exc)[:200]}", flush=True)
         zenodo("DELETE", f"/deposit/depositions/{deposition['id']}")
         print("probni nacrt obrisan")
 
