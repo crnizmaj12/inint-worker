@@ -40,6 +40,7 @@ SENDER_EMAIL = env("BREVO_SENDER_EMAIL", "no-reply@inint.rs")
 SENDER_NAME = env("BREVO_SENDER_NAME", "ININT Publikacije")
 ZENODO_API = env("ZENODO_API", "https://zenodo.org/api")
 JOURNAL_TITLE = env("JOURNAL_TITLE", "ININT")
+PUBLISHER = env("PUBLISHER", "ININT")
 # Zenodo zajednica ININT (slug 1409982): svaki rad se objavljuje direktno u njoj.
 ZENODO_COMMUNITY = env("ZENODO_COMMUNITY", "1409982")
 
@@ -282,8 +283,7 @@ def publish(job):
     doi = reserved_doi(zenodo("PUT", f"/deposit/depositions/{deposition['id']}", json=build_metadata(job)))
     if not doi:
         raise ApiError("Zenodo nije vratio rezervisan DOI.")
-    if job.get("copyright"):
-        set_copyright(deposition["id"], job["copyright"])
+    set_rdm_fields(deposition["id"], rdm_fields(job))
 
     bucket = deposition["links"]["bucket"]
     pdf = stamp_pdf(download_pdf(job["id"]), doi)
@@ -306,8 +306,15 @@ def publish(job):
 RDM_JSON = "application/vnd.inveniordm.v1+json"
 
 
-def set_copyright(deposition_id, text):
-    """Deposit REST API nema polje Copyright, pa se ono upisuje u nacrt istog zapisa preko novog (RDM) formata."""
+def rdm_fields(job):
+    fields = {"publisher": PUBLISHER}
+    if job.get("copyright"):
+        fields["copyright"] = job["copyright"]
+    return fields
+
+
+def set_rdm_fields(deposition_id, fields):
+    """Publisher i Copyright nisu u deposit REST API-ju, pa se upisuju u nacrt istog zapisa preko novog (RDM) formata."""
     url = f"{ZENODO_API}/records/{deposition_id}/draft"
     headers = {"Authorization": f"Bearer {ZENODO_TOKEN}", "Accept": RDM_JSON}
 
@@ -315,13 +322,15 @@ def set_copyright(deposition_id, text):
     if draft.status_code >= 400:
         raise ApiError(f"Zenodo nacrt GET -> HTTP {draft.status_code}: {draft.text[:300]}", draft.status_code)
     body = draft.json()
-    body.setdefault("metadata", {})["copyright"] = text
+    body.setdefault("metadata", {}).update(fields)
 
     saved = requests.put(url, json=body, headers={**headers, "Content-Type": "application/json"}, timeout=TIMEOUT)
     if saved.status_code >= 400:
         raise ApiError(f"Zenodo nacrt PUT -> HTTP {saved.status_code}: {saved.text[:300]}", saved.status_code)
-    if (saved.json().get("metadata") or {}).get("copyright") != text:
-        raise ApiError("Zenodo nije sacuvao polje Copyright.")
+    stored = saved.json().get("metadata") or {}
+    for name, value in fields.items():
+        if stored.get(name) != value:
+            raise ApiError(f"Zenodo nije sacuvao polje {name}.")
 
 
 def zenodo_check():
@@ -340,13 +349,13 @@ def zenodo_check():
                   f"zajednice={meta.get('communities')}, notes={meta.get('notes')!r}, "
                   f"rezervisan DOI = {reserved_doi(updated) or 'NIJE VRACEN'}")
         try:
-            set_copyright(deposition["id"], job["copyright"])
+            set_rdm_fields(deposition["id"], rdm_fields(job))
             legacy = zenodo("GET", f"/deposit/depositions/{deposition['id']}").get("metadata", {})
             print(f"copyright upisan; legacy pogled posle: tip={legacy.get('publication_type')}, zajednice={legacy.get('communities')}, "
                   f"journal={legacy.get('journal_title')}/{legacy.get('journal_volume')}, notes={'da' if legacy.get('notes') else 'ne'}, "
                   f"doi={reserved_doi({'metadata': legacy}) or 'NIJE VRACEN'}", flush=True)
             rdm = requests.get(f"{ZENODO_API}/records/{deposition['id']}/draft", headers={"Authorization": f"Bearer {ZENODO_TOKEN}", "Accept": RDM_JSON}, timeout=TIMEOUT).json()
-            print("RDM copyright:", repr((rdm.get("metadata") or {}).get("copyright")), flush=True)
+            print("RDM copyright:", repr((rdm.get("metadata") or {}).get("copyright")), "| publisher:", repr((rdm.get("metadata") or {}).get("publisher")), flush=True)
         except Exception as exc:  # noqa: BLE001 - dijagnostika
             print(f"copyright proba NEUSPELA: {type(exc).__name__}: {str(exc)[:400]}", flush=True)
     finally:
