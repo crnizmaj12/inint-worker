@@ -41,6 +41,8 @@ SENDER_NAME = env("BREVO_SENDER_NAME", "ININT Publikacije")
 ZENODO_API = env("ZENODO_API", "https://zenodo.org/api")
 JOURNAL_TITLE = env("JOURNAL_TITLE", "ININT")
 PUBLISHER = env("PUBLISHER", "ININT")
+# Zenodo trazi prepoznatljiv User-Agent; generican "python-requests" moze biti blokiran.
+ZENODO_AUTH = {"Authorization": f"Bearer {ZENODO_TOKEN}", "User-Agent": "ININT-Worker/1.0 (+https://inint.rs)"}
 # Zenodo zajednica ININT (slug 1409982): svaki rad se objavljuje direktno u njoj.
 ZENODO_COMMUNITY = env("ZENODO_COMMUNITY", "1409982")
 
@@ -160,7 +162,7 @@ def zenodo(method, path, **kwargs):
     response = requests.request(
         method,
         ZENODO_API + path,
-        headers={"Authorization": f"Bearer {ZENODO_TOKEN}"},
+        headers=ZENODO_AUTH,
         timeout=TIMEOUT,
         **kwargs,
     )
@@ -290,7 +292,7 @@ def publish(job):
     upload = requests.put(
         f"{bucket}/{safe_file_name(job)}",
         data=pdf,
-        headers={"Authorization": f"Bearer {ZENODO_TOKEN}"},
+        headers=ZENODO_AUTH,
         timeout=180,
     )
     if upload.status_code >= 400:
@@ -316,7 +318,7 @@ def rdm_fields(job):
 def set_rdm_fields(deposition_id, fields):
     """Publisher i Copyright nisu u deposit REST API-ju, pa se upisuju u nacrt istog zapisa preko novog (RDM) formata."""
     url = f"{ZENODO_API}/records/{deposition_id}/draft"
-    headers = {"Authorization": f"Bearer {ZENODO_TOKEN}", "Accept": RDM_JSON}
+    headers = {**ZENODO_AUTH, "Accept": RDM_JSON}
 
     draft = requests.get(url, headers=headers, timeout=TIMEOUT)
     if draft.status_code >= 400:
@@ -354,7 +356,7 @@ def zenodo_check():
             print(f"copyright upisan; legacy pogled posle: tip={legacy.get('publication_type')}, zajednice={legacy.get('communities')}, "
                   f"journal={legacy.get('journal_title')}/{legacy.get('journal_volume')}, notes={'da' if legacy.get('notes') else 'ne'}, "
                   f"doi={reserved_doi({'metadata': legacy}) or 'NIJE VRACEN'}", flush=True)
-            rdm = requests.get(f"{ZENODO_API}/records/{deposition['id']}/draft", headers={"Authorization": f"Bearer {ZENODO_TOKEN}", "Accept": RDM_JSON}, timeout=TIMEOUT).json()
+            rdm = requests.get(f"{ZENODO_API}/records/{deposition['id']}/draft", headers={**ZENODO_AUTH, "Accept": RDM_JSON}, timeout=TIMEOUT).json()
             print("RDM copyright:", repr((rdm.get("metadata") or {}).get("copyright")), "| publisher:", repr((rdm.get("metadata") or {}).get("publisher")), flush=True)
         except Exception as exc:  # noqa: BLE001 - dijagnostika
             print(f"copyright proba NEUSPELA: {type(exc).__name__}: {str(exc)[:400]}", flush=True)
